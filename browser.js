@@ -387,7 +387,7 @@
 	    var canBeLeftOpenTag = options.canBeLeftOpenTag || no;
 	    var index = 0;
 	    var last, lastTag;
-	    var _loop_1 = function () {
+	    while (html) {
 	        last = html;
 	        // Make sure we're not in a plaintext content element like script/style
 	        if (!lastTag || !isPlainTextElement(lastTag)) {
@@ -401,7 +401,7 @@
 	                            options.comment(html.substring(4, commentEnd), index, index + commentEnd + 3);
 	                        }
 	                        advance(commentEnd + 3);
-	                        return "continue";
+	                        continue;
 	                    }
 	                }
 	                // https://en.wikipedia.org/wiki/Conditional_comment#Downlevel-revealed_conditional_comment
@@ -409,14 +409,14 @@
 	                    var conditionalEnd = html.indexOf(']>');
 	                    if (conditionalEnd >= 0) {
 	                        advance(conditionalEnd + 2);
-	                        return "continue";
+	                        continue;
 	                    }
 	                }
 	                // Doctype:
 	                var doctypeMatch = html.match(doctype);
 	                if (doctypeMatch) {
 	                    advance(doctypeMatch[0].length);
-	                    return "continue";
+	                    continue;
 	                }
 	                // End tag:
 	                var endTagMatch = html.match(endTag);
@@ -424,7 +424,7 @@
 	                    var curIndex = index;
 	                    advance(endTagMatch[0].length);
 	                    parseEndTag(endTagMatch[1], curIndex, index);
-	                    return "continue";
+	                    continue;
 	                }
 	                // Start tag:
 	                var startTagMatch = parseStartTag();
@@ -433,7 +433,7 @@
 	                    if (shouldIgnoreFirstNewline(startTagMatch.tagName, html)) {
 	                        advance(1);
 	                    }
-	                    return "continue";
+	                    continue;
 	                }
 	            }
 	            var text = void 0, rest = void 0, next = void 0;
@@ -463,28 +463,37 @@
 	            }
 	        }
 	        else {
-	            var endTagLength_1 = 0;
-	            var stackedTag_1 = lastTag.toLowerCase();
-	            var reStackedTag = reCache[stackedTag_1] ||
-	                (reCache[stackedTag_1] = new RegExp('((?:[^<]+|<(?!/' + stackedTag_1 + '[^>]*>))*)(</' + stackedTag_1 + '[^>]*>)', 'i'));
-	            var rest = html.replace(reStackedTag, function (all, text, endTag) {
-	                endTagLength_1 = endTag.length;
-	                if (!isPlainTextElement(stackedTag_1) && stackedTag_1 !== 'noscript') {
+	            var endTagLength = 0;
+	            var stackedTag = lastTag.toLowerCase();
+	            // CVE-2024-9506: the original `([\s\S]*?)(</tag[^>]*>)` regex is
+	            // quadratic and a nested-quantifier rewrite is exponential. Both match
+	            // the first `</tag` that is followed by any `>`, so find it linearly.
+	            var reStackedTag = reCache[stackedTag] ||
+	                (reCache[stackedTag] = new RegExp('</' + stackedTag, 'i'));
+	            var endTagStart = html.search(reStackedTag);
+	            var endTagEnd = endTagStart === -1
+	                ? -1
+	                : html.indexOf('>', endTagStart + stackedTag.length + 2);
+	            var rest = html;
+	            if (endTagEnd !== -1) {
+	                var text = html.slice(0, endTagStart);
+	                endTagLength = endTagEnd + 1 - endTagStart;
+	                if (!isPlainTextElement(stackedTag) && stackedTag !== 'noscript') {
 	                    text = text
 	                        .replace(/<!\--([\s\S]*?)-->/g, '$1') // #7298
 	                        .replace(/<!\[CDATA\[([\s\S]*?)]]>/g, '$1');
 	                }
-	                if (shouldIgnoreFirstNewline(stackedTag_1, text)) {
+	                if (shouldIgnoreFirstNewline(stackedTag, text)) {
 	                    text = text.slice(1);
 	                }
 	                if (options.chars) {
 	                    options.chars(text);
 	                }
-	                return '';
-	            });
+	                rest = html.slice(endTagEnd + 1);
+	            }
 	            index += html.length - rest.length;
 	            html = rest;
-	            parseEndTag(stackedTag_1, index - endTagLength_1, index);
+	            parseEndTag(stackedTag, index - endTagLength, index);
 	        }
 	        if (html === last) {
 	            options.chars && options.chars(html);
@@ -493,13 +502,8 @@
 	                    start: index + html.length
 	                });
 	            }
-	            return "break";
-	        }
-	    };
-	    while (html) {
-	        var state_1 = _loop_1();
-	        if (state_1 === "break")
 	            break;
+	        }
 	    }
 	    // Clean up any remaining tags
 	    parseEndTag();
